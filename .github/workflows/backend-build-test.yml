@@ -119,10 +119,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A pull request is checked out as its merge into the base, so the base is HEAD^1.
+          fetch-depth: 2
+
+      # The E2E modules never read web-app/. Skip them only when every changed path is proven
+      # to be under web-app/; pushes and anything unexpected run the full job.
+      - name: Detect changes outside web-app
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          skip=false
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            changed=$(git diff --no-renames --ignore-submodules=none --name-only HEAD^1 HEAD)
+            outside=$(git diff --no-renames --ignore-submodules=none --name-only HEAD^1 HEAD -- . ':(exclude)web-app/')
+            if [ -n "$changed" ] && [ -z "$outside" ]; then
+              skip=true
+            fi
+            echo "changed outside web-app: ${outside:-none}"
+          fi
+          echo "skip=$skip"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
       - uses: ./script/ci/github-actions/setup-deps
+        if: steps.changes.outputs.skip != 'true'
 
       # backend-build already runs the unit tests of the -am modules; only compile them here.
       - name: Build backend Maven E2E modules
+        if: steps.changes.outputs.skip != 'true'
         run: |
           # -Dtest below replaces Surefire's default includes, so a default-named class without the suffix would be skipped.
           misnamed=$(find hertzbeat-e2e -path '*/src/test/java/*' \
@@ -141,6 +165,7 @@ jobs:
             --file pom.xml
 
       - name: Verify E2E tests ran
+        if: steps.changes.outputs.skip != 'true'
         run: |
           for module in hertzbeat-e2e/*/; do
             if [ -n "$(find "${module}src/test/java" -name '*E2eTest.java' ! -name 'Abstract*' 2>/dev/null)" ] \
@@ -151,6 +176,7 @@ jobs:
           done
 
       - name: Upload Maven E2E coverage reports to Codecov
+        if: steps.changes.outputs.skip != 'true'
         uses: codecov/codecov-action@v4.0.1
         # Keep Codecov setup and network errors from failing successful E2E tests.
         continue-on-error: true

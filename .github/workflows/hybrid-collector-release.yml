@@ -18,7 +18,7 @@
 name: Hybrid Collector Release Gate
 
 on:
-  # Pull requests can only restore caches saved on the base branch, so master has to build the Go runtime once.
+  # A pull request cannot restore a cache saved by another pull request, so master has to build the Go runtime once.
   push:
     branches: [ master ]
     paths:
@@ -55,7 +55,8 @@ concurrency:
 jobs:
   contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A cold run has taken 29 minutes, and a run that times out saves no Go cache.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v6
