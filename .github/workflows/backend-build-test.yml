@@ -121,13 +121,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./script/ci/github-actions/setup-deps
 
+      # backend-build already runs the unit tests of the -am modules; only compile them here.
       - name: Build backend Maven E2E modules
         run: |
+          # -Dtest below replaces Surefire's default includes, so a default-named class without the suffix would be skipped.
+          misnamed=$(find hertzbeat-e2e -path '*/src/test/java/*' \
+            \( -name '*Test.java' -o -name 'Test*.java' -o -name '*Tests.java' -o -name '*TestCase.java' \) \
+            ! -name '*E2eTest.java')
+          if [ -n "$misnamed" ]; then
+            echo "E2E test classes must end with E2eTest: $misnamed" >&2
+            exit 1
+          fi
           mvnd clean -B package \
             -pl hertzbeat-e2e/hertzbeat-collector-common-e2e,hertzbeat-e2e/hertzbeat-collector-kafka-e2e,hertzbeat-e2e/hertzbeat-collector-basic-e2e,hertzbeat-e2e/hertzbeat-collector-mysql-r2dbc-e2e,hertzbeat-e2e/hertzbeat-observability-e2e \
             -am \
             -Dmaven.test.skip=false \
+            -Dtest='*E2eTest' \
+            -Dsurefire.failIfNoSpecifiedTests=false \
             --file pom.xml
+
+      - name: Verify E2E tests ran
+        run: |
+          for module in hertzbeat-e2e/*/; do
+            if [ -n "$(find "${module}src/test/java" -name '*E2eTest.java' ! -name 'Abstract*' 2>/dev/null)" ] \
+              && ! ls "${module}"target/surefire-reports/TEST-*E2eTest.xml >/dev/null 2>&1; then
+              echo "no E2E test ran in ${module}" >&2
+              exit 1
+            fi
+          done
 
       - name: Upload Maven E2E coverage reports to Codecov
         uses: codecov/codecov-action@v4.0.1
