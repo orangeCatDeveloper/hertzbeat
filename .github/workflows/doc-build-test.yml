@@ -69,10 +69,52 @@ jobs:
           sudo npm install -g markdown-link-check@3.8.7
           find ./home -name "*.md" > all_md_files.txt
           grep -vFf ./script/ci/exclude_files.txt all_md_files.txt > to_check.txt
-          xargs -P 8 -a to_check.txt -I{} markdown-link-check -c ./script/ci/link_check.json -q "{}"
+          mapfile -t candidates < to_check.txt
+          status=0
+          grep -l -E -- 'http|www\.' "${candidates[@]}" > with_links.txt || status=$?
+          if [ "$status" -gt 1 ]; then
+            exit "$status"
+          fi
+          xargs -P 8 -a with_links.txt -I{} markdown-link-check -c ./script/ci/link_check.json -q "{}"
+
+  docs-locales:
+    runs-on: ubuntu-latest
+    outputs:
+      locales: ${{ steps.locales.outputs.locales }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.9.0 --activate
+
+      - name: Install docs dependencies
+        working-directory: home
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify documentation sources
+        working-directory: home
+        run: pnpm build:checks
+
+      - name: Read site locales
+        id: locales
+        working-directory: home
+        run: |
+          locales=$(node scripts/ci-locales.mjs)
+          echo "locales=$locales" >> "$GITHUB_OUTPUT"
 
   docs-build:
+    needs: docs-locales
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        locale: ${{ fromJSON(needs.docs-locales.outputs.locales) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,4 +133,6 @@ jobs:
 
       - name: Build documentation
         working-directory: home
-        run: pnpm build
+        run: |
+          pnpm docusaurus build --locale "${{ matrix.locale }}"
+          pnpm build:verify
