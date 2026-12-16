@@ -60,7 +60,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-build:
+  backend-package:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -100,17 +100,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Build with Maven
-        run: mvnd clean -B package -pl '!hertzbeat-e2e' -Prelease -Dmaven.test.skip=false --file pom.xml
-
-      - name: Verify fresh and upgraded AI workflow schemas on MySQL and PostgreSQL
-        run: |
-          mvnd -B test -pl hertzbeat-startup -am \
-            -Dtest=TargetSchemaProvisionerDatabaseTest \
-            -Dmaven.test.skip=false \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -Dhertzbeat.test.database-containers=true \
-            --file pom.xml
+      - name: Package with Maven
+        run: mvnd clean -B package -pl '!hertzbeat-e2e' -Prelease -Dmaven.test.skip=true --file pom.xml
 
       - name: Verify server release package
         run: |
@@ -118,6 +109,24 @@ jobs:
           server_archive="dist/apache-hertzbeat-${release_version}-bin.tar.gz"
           test -f "$server_archive"
           python3 script/ci/verify-server-release-package.py "$server_archive"
+
+      - name: Upload backend distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-dist-${{ github.run_id }}
+          path: dist/
+          retention-days: 1
+          compression-level: 0
+
+  backend-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./script/ci/github-actions/setup-deps
+
+      - name: Build and test with Maven
+        run: mvnd clean -B package -pl '!hertzbeat-e2e' -Dmaven.test.skip=false --file pom.xml
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v4.0.1
@@ -128,13 +137,21 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
-      - name: Upload backend distribution
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-dist-${{ github.run_id }}
-          path: dist/
-          retention-days: 1
-          compression-level: 0
+  backend-schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./script/ci/github-actions/setup-deps
+
+      - name: Verify fresh and upgraded AI workflow schemas on MySQL and PostgreSQL
+        run: |
+          mvnd -B test -pl hertzbeat-startup -am \
+            -Dtest=TargetSchemaProvisionerDatabaseTest \
+            -Dmaven.test.skip=false \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dhertzbeat.test.database-containers=true \
+            --file pom.xml
 
   backend-maven-e2e:
     runs-on: ubuntu-latest
@@ -164,7 +181,7 @@ jobs:
       - uses: ./script/ci/github-actions/setup-deps
         if: steps.changes.outputs.skip != 'true'
 
-      # backend-build already runs the unit tests of the -am modules; only compile them here.
+      # backend-test already runs the unit tests of the -am modules; only compile them here.
       - name: Build backend Maven E2E modules
         if: steps.changes.outputs.skip != 'true'
         run: |
@@ -205,7 +222,7 @@ jobs:
           verbose: true
 
   backend-image-e2e:
-    needs: backend-build
+    needs: backend-package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
