@@ -54,6 +54,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 /** Exercises real SDK HTTP resources through the production provider and runtime controls. */
 class OpenAiStreamCancellationTest {
 
+    private static final Duration RUNTIME_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration CLOSE_BUDGET = Duration.ofSeconds(5);
+
     @Test
     void cancelClosesOnlyItsStreamAndAllowsImmediateRecovery() throws Exception {
         try (Fixture fixture = new Fixture();
@@ -95,7 +98,7 @@ class OpenAiStreamCancellationTest {
             AgentRuntimeBlockingTaskRunner runner = new AgentRuntimeBlockingTaskRunner(fixture.executor);
 
             assertThrows(AgentRuntimeOperationTimeoutException.class,
-                    () -> runner.run("model", Duration.ofSeconds(8), timedOut,
+                    () -> runner.run("model", RUNTIME_TIMEOUT, timedOut,
                             () -> model.stream(request("hold_timeout"), timedOut,
                                     ignored -> fixture.timedOut.consumed.countDown())));
 
@@ -142,15 +145,15 @@ class OpenAiStreamCancellationTest {
             IdleState state = fixture.state("hold_idle_timeout");
             long startedAt = System.nanoTime();
             assertThrows(AgentRuntimeOperationTimeoutException.class,
-                    () -> runner.run("model", Duration.ofSeconds(8), timedOut,
+                    () -> runner.run("model", RUNTIME_TIMEOUT, timedOut,
                             () -> model.stream(request("hold_idle_timeout"), timedOut,
                                     ignored -> state.consumed.countDown())));
             assertEquals(0, state.opened.getCount(), "Timeout must exercise an open idle provider stream");
             assertEquals(prefix == IdlePrefix.ONE_DELTA ? 0 : 1, state.consumed.getCount());
-            assertTrue(System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(13),
-                    "Timeout operation exhausted the eight-second timeout plus five-second close budget");
+            assertTrue(System.nanoTime() - startedAt < RUNTIME_TIMEOUT.plus(CLOSE_BUDGET).toNanos(),
+                    "Timeout operation exhausted the runtime timeout plus the close budget");
             assertTrue(state.disconnected.await(
-                    Math.max(0, TimeUnit.SECONDS.toNanos(13) - (System.nanoTime() - startedAt)), TimeUnit.NANOSECONDS),
+                    Math.max(0, RUNTIME_TIMEOUT.plus(CLOSE_BUDGET).toNanos() - (System.nanoTime() - startedAt)), TimeUnit.NANOSECONDS),
                     "Timed-out idle SDK stream did not close the provider HTTP connection");
             fixture.assertRecovery(model);
         }
