@@ -156,6 +156,53 @@ jobs:
           fail_ci_if_error: false
           verbose: true
 
+  backend-test-experiment:
+    name: exp-${{ matrix.variant }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ baseline, split5, split2, concurrent, concurrentpkg ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pull test container images in the background
+        run: |
+          for image in \
+            testcontainers/ryuk:0.13.0 \
+            mysql:5.7.44 \
+            mysql:8.0.36 \
+            mysql:8.4 \
+            mariadb:11.4 \
+            mcr.microsoft.com/mssql/server:2017-latest \
+            mcr.microsoft.com/mssql/server:2019-latest \
+            mcr.microsoft.com/mssql/server:2022-latest \
+            mcr.microsoft.com/mssql/server:2025-latest \
+            oceanbase/oceanbase-ce:latest \
+            pingcap/tidb:v7.5.1 \
+            postgres:17-alpine; do
+            nohup docker pull --quiet "$image" > /dev/null 2>&1 &
+          done
+
+      - uses: ./script/ci/github-actions/setup-deps
+
+      - name: Build and test with Maven
+        run: ./script/ci/exp/run-variant.sh ${{ matrix.variant }}
+
+      - name: Upload experiment output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exp-${{ matrix.variant }}
+          path: exp-out/
+          if-no-files-found: error
+
+      # Keep experiment snapshots out of the Maven cache that setup-java saves in its post step.
+      - name: Remove HertzBeat artifacts from the local repository
+        if: always()
+        run: rm -rf ~/.m2/repository/org/apache/hertzbeat
+
   backend-schema:
     runs-on: ubuntu-latest
     timeout-minutes: 90
