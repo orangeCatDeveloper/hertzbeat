@@ -19,7 +19,7 @@
 set -uo pipefail
 
 variant=$1
-out=exp-out
+out=${2:-exp-out}
 collect_failed=0
 fail_collect() {
   echo "collection failed: $1" >&2

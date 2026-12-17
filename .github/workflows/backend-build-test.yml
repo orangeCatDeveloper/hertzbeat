@@ -157,13 +157,19 @@ jobs:
           verbose: true
 
   backend-test-experiment:
-    name: exp-${{ matrix.variant }}
+    name: exp-${{ matrix.first }}-then-${{ matrix.second }}-${{ matrix.rep }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        variant: [ baseline, split5, split2, concurrent, concurrentpkg ]
+        rep: [ 1, 2 ]
+        first: [ baseline, concurrent ]
+        include:
+          - first: baseline
+            second: concurrent
+          - first: concurrent
+            second: baseline
     steps:
       - uses: actions/checkout@v4
 
@@ -187,14 +193,28 @@ jobs:
 
       - uses: ./script/ci/github-actions/setup-deps
 
-      - name: Build and test with Maven
-        run: ./script/ci/exp/run-variant.sh ${{ matrix.variant }}
+      - name: Wait for the test container images
+        run: |
+          for _ in $(seq 120); do
+            pending=$(pgrep -fc 'docker pull' || true)
+            [ "$pending" = 0 ] && break
+            sleep 5
+          done
+          docker images --format '{{.Repository}}:{{.Tag}}' | sort
+
+      - name: Build and test with Maven, ${{ matrix.first }} first
+        run: |
+          rc=0
+          ./script/ci/exp/run-variant.sh ${{ matrix.first }} exp-out/${{ matrix.first }} || rc=1
+          mvnd --stop || true
+          ./script/ci/exp/run-variant.sh ${{ matrix.second }} exp-out/${{ matrix.second }} || rc=1
+          exit $rc
 
       - name: Upload experiment output
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exp-${{ matrix.variant }}
+          name: exp-${{ matrix.first }}-then-${{ matrix.second }}-${{ matrix.rep }}
           path: exp-out/
           if-no-files-found: error
 
