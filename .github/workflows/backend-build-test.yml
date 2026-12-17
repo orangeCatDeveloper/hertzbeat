@@ -101,7 +101,7 @@ jobs:
           pnpm build
 
       - name: Build with Maven
-        run: mvnd clean -B package -pl '!hertzbeat-e2e' -Prelease -Dmaven.test.skip=false --file pom.xml
+        run: mvnd clean -B package org.jacoco:jacoco-maven-plugin:report -pl '!hertzbeat-e2e' -Prelease -Dmaven.test.skip=false --file pom.xml
 
       - name: Verify fresh and upgraded AI workflow schemas on MySQL and PostgreSQL
         run: |
@@ -175,7 +175,7 @@ jobs:
             echo "E2E test classes must end with E2eTest: $misnamed" >&2
             exit 1
           fi
-          mvnd clean -B package \
+          mvnd clean -B package org.jacoco:jacoco-maven-plugin:report \
             -pl hertzbeat-e2e/hertzbeat-collector-common-e2e,hertzbeat-e2e/hertzbeat-collector-kafka-e2e,hertzbeat-e2e/hertzbeat-collector-basic-e2e,hertzbeat-e2e/hertzbeat-collector-mysql-r2dbc-e2e,hertzbeat-e2e/hertzbeat-observability-e2e \
             -am \
             -Dmaven.test.skip=false \
