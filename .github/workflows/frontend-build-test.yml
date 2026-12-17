@@ -69,11 +69,23 @@ jobs:
 
   unit-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        include:
+        - { arm: w2, shard: 1, total: 2, workers: 2, async: '' }
+        - { arm: w2, shard: 2, total: 2, workers: 2, async: '' }
+        - { arm: w3, shard: 1, total: 2, workers: 3, async: '' }
+        - { arm: w3, shard: 2, total: 2, workers: 3, async: '' }
+        - { arm: w4, shard: 1, total: 2, workers: 4, async: '' }
+        - { arm: w4, shard: 2, total: 2, workers: 4, async: '' }
+        - { arm: w4-async500, shard: 1, total: 2, workers: 4, async: '500' }
+        - { arm: w4-async500, shard: 2, total: 2, workers: 4, async: '500' }
+        - { arm: sh4, shard: 1, total: 4, workers: 2, async: '' }
+        - { arm: sh4, shard: 2, total: 4, workers: 2, async: '' }
+        - { arm: sh4, shard: 3, total: 4, workers: 2, async: '' }
+        - { arm: sh4, shard: 4, total: 4, workers: 2, async: '' }
     steps:
     - uses: actions/checkout@v4
       with:
@@ -97,9 +109,31 @@ jobs:
     - name: Install
       working-directory: web-app
       run: pnpm install --frozen-lockfile
+    - name: Runner info
+      run: |
+        nproc
+        lscpu | grep 'Model name'
+        free -m
     - name: Verify unit tests
       working-directory: web-app
-      run: pnpm test --shard=${{ matrix.shard }}/2
+      env:
+        VITEST_ASYNC_UTIL_TIMEOUT: ${{ matrix.async }}
+      run: |
+        (while true; do free -m | awk '/Mem:/{print $3}' >> mem.log; sleep 2; done) &
+        sampler=$!
+        set +e
+        pnpm test --shard=${{ matrix.shard }}/${{ matrix.total }} --maxWorkers=${{ matrix.workers }} \
+          --reporter=default --reporter=json --outputFile=vitest-report.json
+        status=$?
+        kill "$sampler"
+        echo "peak used memory MB: $(sort -n mem.log | tail -1)"
+        exit "$status"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: vitest-${{ matrix.arm }}-${{ matrix.shard }}-attempt${{ github.run_attempt }}
+        path: web-app/vitest-report.json
+        if-no-files-found: warn
 
   build-checks:
     runs-on: ubuntu-latest

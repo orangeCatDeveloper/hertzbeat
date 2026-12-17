@@ -16,6 +16,7 @@
  */
 
 import '@testing-library/jest-dom/vitest';
+import { configure as configureTestingLibrary } from '@testing-library/react';
 
 import { installTestDomStyleCompatibility } from './test-dom-style-compatibility';
 
@@ -34,3 +35,7 @@ Object.defineProperty(window, 'matchMedia', {
     dispatchEvent: () => false
   })
 });
+
+if (process.env.VITEST_ASYNC_UTIL_TIMEOUT) {
+  configureTestingLibrary({ asyncUtilTimeout: Number(process.env.VITEST_ASYNC_UTIL_TIMEOUT) });
+}
