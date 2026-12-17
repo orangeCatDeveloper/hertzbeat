@@ -71,6 +71,97 @@ jobs:
           grep -vFf ./script/ci/exclude_files.txt all_md_files.txt > to_check.txt
           xargs -P 8 -a to_check.txt -I{} markdown-link-check -c ./script/ci/link_check.json -q "{}"
 
+  dead-link-experiment:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ original, deduped, original_p16 ]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Prepare dead link check
+        run: |
+          set -euo pipefail
+          sudo npm install -g markdown-link-check@3.8.7
+          find ./home -name "*.md" > all_md_files.txt
+          grep -vFf ./script/ci/exclude_files.txt all_md_files.txt > to_check.txt
+          [ -s to_check.txt ]
+          mlc_dir="$(sudo npm root -g)/markdown-link-check"
+          [ -f "$mlc_dir/index.js" ]
+          [ "$(dirname "$(readlink -f "$(command -v markdown-link-check)")")" = "$(readlink -f "$mlc_dir")" ]
+          echo "MLC_DIR=$mlc_dir" >> "$GITHUB_ENV"
+          mkdir -p exp/out
+          cp to_check.txt exp/
+          {
+            echo "variant=${{ matrix.variant }}"
+            echo "to_check_lines=$(wc -l < to_check.txt)"
+            echo "mlc_dir=$mlc_dir"
+            echo "node=$(node -v)"
+            node -e '
+              const { createRequire } = require("module");
+              const dir = require("fs").realpathSync(process.argv[1]);
+              const req = createRequire(dir + "/index.js");
+              const extractor = req.resolve("markdown-link-extractor");
+              console.log("markdown-link-check=" + require(dir + "/package.json").version);
+              console.log("link-check=" + req("link-check/package.json").version);
+              console.log("markdown-link-extractor=" + req("markdown-link-extractor/package.json").version);
+              console.log("marked=" + createRequire(extractor)("marked/package.json").version);
+            ' "$mlc_dir"
+          } | tee exp/meta.txt
+
+      - name: Dead Link Check (${{ matrix.variant }})
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set +e -uo pipefail
+          awk '{ print NR " " $0 }' to_check.txt > numbered.txt
+          # Same markdown-link-check call as the original step; only its output goes to one file per input.
+          per_file='n=${1%% *}; markdown-link-check -c ./script/ci/link_check.json -q "${1#* }" > "exp/out/$n.out" 2> "exp/out/$n.err"; rc=$?; echo $rc > "exp/out/$n.exit"; exit $rc'
+          start=$(date +%s.%N)
+          case "$VARIANT" in
+            original) xargs -P 8 -a numbered.txt -I{} sh -c "$per_file" _ {} ;;
+            original_p16) xargs -P 16 -a numbered.txt -I{} sh -c "$per_file" _ {} ;;
+            deduped) DEAD_LINK_RESULTS=exp/results.json node ./script/ci/docs/dead_link_check.js "$MLC_DIR" ./script/ci/link_check.json to_check.txt > exp/stdout.txt 2> exp/stderr.txt ;;
+          esac
+          code=$?
+          seconds=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN { printf "%.1f", e - s }')
+          { echo "exit=$code"; echo "seconds=$seconds"; } | tee -a exp/meta.txt
+          python3 ./script/ci/docs/compare_dead_link_experiment.py summary exp > exp/summary.txt
+          head -1 exp/summary.txt | tee -a exp/meta.txt
+
+          problems=""
+          listed=$(wc -l < to_check.txt)
+          missing=$(head -1 exp/summary.txt | sed -n 's/.* missing=\([0-9]*\) .*/\1/p')
+          [ "$missing" = 0 ] || problems="$problems ${missing:-?} of $listed files have no outcome;"
+          if [ "$VARIANT" = deduped ]; then
+            distinct=$(head -1 exp/summary.txt | sed -n 's/.* distinct_checks=\([0-9]*\)$/\1/p')
+            [ "${distinct:-0}" -gt 0 ] || problems="$problems distinct checks is ${distinct:-missing};"
+          fi
+
+          {
+            echo "### ${VARIANT}"
+            echo '```'
+            cat exp/meta.txt
+            [ -n "$problems" ] && echo "ASSERTION FAILED:$problems"
+            [ "$code" -ne 0 ] && grep -v '^files_listed=' exp/summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$problems" ] || { echo "ASSERTION FAILED:$problems"; exit 2; }
+          exit $code
+
+      - name: Upload dead link experiment output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dead-link-exp-${{ matrix.variant }}-attempt-${{ github.run_attempt }}
+          path: exp/
+
   docs-build:
     runs-on: ubuntu-latest
     steps:
