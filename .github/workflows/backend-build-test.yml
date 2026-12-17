@@ -145,9 +145,12 @@ jobs:
       - uses: ./script/ci/github-actions/setup-deps
 
       - name: Build and test with Maven
-        run: mvnd clean -B package -pl '!hertzbeat-e2e' -Dmaven.test.skip=false --file pom.xml
+        run: >-
+          mvnd clean -B package org.jacoco:jacoco-maven-plugin:report -pl '!hertzbeat-e2e'
+          -Dmaven.test.skip=false -Djacoco.skip=${{ github.event_name == 'pull_request' }} --file pom.xml
 
       - name: Upload coverage reports to Codecov
+        if: github.event_name == 'push'
         uses: codecov/codecov-action@v4.0.1
         # Keep Codecov setup and network errors from failing a successful build.
         continue-on-error: true
@@ -170,6 +173,7 @@ jobs:
             -Dmaven.test.skip=false \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -Dhertzbeat.test.database-containers=true \
+            -Djacoco.skip=true \
             --file pom.xml
 
   backend-maven-e2e:
@@ -217,6 +221,7 @@ jobs:
             -Dmaven.test.skip=false \
             -Dtest='*E2eTest' \
             -Dsurefire.failIfNoSpecifiedTests=false \
+            -Djacoco.skip=true \
             --file pom.xml
 
       - name: Verify E2E tests ran
