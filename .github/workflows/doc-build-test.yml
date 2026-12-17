@@ -125,11 +125,14 @@ jobs:
           per_file='n=${1%% *}; markdown-link-check -c ./script/ci/link_check.json -q "${1#* }" > "exp/out/$n.out" 2> "exp/out/$n.err"; rc=$?; echo $rc > "exp/out/$n.exit"; exit $rc'
           start=$(date +%s.%N)
           case "$VARIANT" in
-            original) xargs -P 8 -a numbered.txt -I{} sh -c "$per_file" _ {} ;;
-            original_p16) xargs -P 16 -a numbered.txt -I{} sh -c "$per_file" _ {} ;;
-            deduped) DEAD_LINK_RESULTS=exp/results.json node ./script/ci/docs/dead_link_check.js "$MLC_DIR" ./script/ci/link_check.json to_check.txt > exp/stdout.txt 2> exp/stderr.txt ;;
+            original) timeout -k 10 1500 xargs -P 8 -a numbered.txt -I{} sh -c "$per_file" _ {} ;;
+            original_p16) timeout -k 10 1500 xargs -P 16 -a numbered.txt -I{} sh -c "$per_file" _ {} ;;
+            deduped) DEAD_LINK_RESULTS=exp/results.json timeout -k 10 1500 node ./script/ci/docs/dead_link_check.js "$MLC_DIR" ./script/ci/link_check.json to_check.txt > exp/stdout.txt 2> exp/stderr.txt ;;
           esac
           code=$?
+          awk '{ n = $1; sub(/^[0-9]+ /, ""); print n "\t" $0 }' numbered.txt \
+            | while IFS="$(printf '\t')" read -r n path; do [ -f "exp/out/$n.exit" ] || echo "STUCK $path"; done > exp/stuck.txt
+          [ "$VARIANT" = deduped ] && grep -E '^(PENDING|SLOW) ' exp/stderr.txt > exp/stuck.txt
           seconds=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN { printf "%.1f", e - s }')
           { echo "exit=$code"; echo "seconds=$seconds"; } | tee -a exp/meta.txt
           python3 ./script/ci/docs/compare_dead_link_experiment.py summary exp > exp/summary.txt
@@ -150,6 +153,7 @@ jobs:
             cat exp/meta.txt
             [ -n "$problems" ] && echo "ASSERTION FAILED:$problems"
             [ "$code" -ne 0 ] && grep -v '^files_listed=' exp/summary.txt
+            cat exp/stuck.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           [ -z "$problems" ] || { echo "ASSERTION FAILED:$problems"; exit 2; }

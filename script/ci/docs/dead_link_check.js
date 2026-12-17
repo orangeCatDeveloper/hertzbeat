@@ -42,11 +42,20 @@ function copyResult(result) {
     return result && Object.assign(Object.create(Object.getPrototypeOf(result)), result);
 }
 
+const pendingSince = new Map();
 function dedupedLinkCheck(link, opts, callback) {
     // Relative links resolve against the file's directory, so only absolute http(s) links are shared.
     const key = /^https?:\/\//i.test(link) ? link : `${opts.baseUrl}\n${link}`;
     if (!checks.has(key)) {
-        checks.set(key, new Promise((resolve) => linkCheck(link, opts, (err, result) => resolve({ err, result }))));
+        const started = Date.now();
+        pendingSince.set(key, started);
+        checks.set(key, new Promise((resolve) => linkCheck(link, opts, (err, result) => {
+            pendingSince.delete(key);
+            if (Date.now() - started > 60000) {
+                console.error(`SLOW ${Math.round((Date.now() - started) / 1000)}s ${link}`);
+            }
+            resolve({ err, result });
+        })));
     }
     // A throw inside link-check crashed the whole per-file CLI process, so it fails every file waiting on this link.
     checks.get(key)
@@ -169,6 +178,12 @@ function abortRun(error) {
     writeResults();
     process.exit(1);
 }
+process.on('SIGTERM', () => {
+    for (const [key, since] of pendingSince) {
+        console.error(`PENDING ${Math.round((Date.now() - since) / 1000)}s ${key}`);
+    }
+    process.exit(1);
+});
 process.on('uncaughtException', abortRun);
 process.on('unhandledRejection', abortRun);
 
